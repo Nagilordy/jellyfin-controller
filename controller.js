@@ -160,6 +160,9 @@
     '.detailImageContainer', '.detailLogo', '.itemBackdrop', '.nameContainer',
     '.itemMiscInfo', '.itemGenres', '.itemDetailsGroup', '.tagline', '.overview',
     '.itemTags', '.itemExternalLinks',
+    // The A-Z bar beside a library: moving right off the last poster landed on it,
+    // and A then filtered the library down to one letter.
+    '.alphaPicker',
     '.itemDetailPage .button-link', '.itemDetailPage .textlink'
   ].join(',');
 
@@ -180,9 +183,15 @@
 
   let current = null;   // what is selected right now (outside TV layout)
 
+  // The bar at the top stays put while the page scrolls under it.
+  const TOP_BAR = '.skinHeader';
+  let leftForTopBar = null;   // what was selected before going up into the top bar
+
   // smooth: glide to it on a single press; jump straight there while a direction repeats,
   // so holding a direction doesn't stutter.
   function select(el, smooth) {
+    // Going up into the top bar: remember where we came from, so Down returns there.
+    if (current && el.closest(TOP_BAR) && !current.closest(TOP_BAR)) leftForTopBar = current;
     if (current) current.classList.remove('pad-focus');
     current = el;
     el.classList.add('pad-focus');
@@ -193,7 +202,48 @@
     } else {
       el.focus({ preventScroll: true });
     }
-    el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: smooth ? 'smooth' : 'auto' });
+    bringIntoView(el, smooth);
+  }
+
+  // The nearest box around el that scrolls up and down (a dialog's content, or the page).
+  function verticalScroller(el) {
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      const o = getComputedStyle(p).overflowY;
+      if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight) return p;
+    }
+    return document.scrollingElement || document.documentElement;
+  }
+
+  // Sideways rows come in two kinds: Jellyfin's own (.emby-scroller, the ones with
+  // ‹ › arrows) and plain ones the browser scrolls (.scrollX: the seasons and
+  // episodes on a show's page).
+  const ROWS = '.emby-scroller, .scrollX';
+
+  // Scroll so el can be seen. Not with scrollIntoView: Jellyfin's rows (the ones with
+  // ‹ › arrows) scroll their own way, so the browser would slide the whole page
+  // sideways instead. Rows: let the row centre it. Up and down: scroll the page only.
+  function bringIntoView(el, smooth) {
+    const row = el.closest(ROWS);
+    if (row && typeof row.toCenter === 'function') {
+      row.toCenter(el, !smooth);                                   // Jellyfin's row
+    } else if (row) {
+      const rr = row.getBoundingClientRect();                      // plain row
+      const er = el.getBoundingClientRect();
+      if (er.left < rr.left + 40 || er.right > rr.right - 40) {
+        row.scrollBy({
+          left: (er.left + er.width / 2) - (rr.left + rr.width / 2),
+          behavior: smooth ? 'smooth' : 'auto'
+        });
+      }
+    }
+
+    const box = verticalScroller(el);
+    const r = el.getBoundingClientRect();
+    const isPage = box === document.scrollingElement || box === document.documentElement;
+    const view = isPage ? { top: 0, bottom: innerHeight } : box.getBoundingClientRect();
+    if (r.top >= view.top + 60 && r.bottom <= view.bottom - 60) return;   // already in view
+    const delta = (r.top + r.height / 2) - (view.top + view.bottom) / 2;
+    box.scrollBy({ top: delta, behavior: smooth ? 'smooth' : 'auto' });
   }
 
   // True if the element is still on the page and not the empty page itself.
@@ -217,6 +267,70 @@
     return { left: c.x - w / 2, right: c.x + w / 2, top: c.y - h / 2, bottom: c.y + h / 2, width: w, height: h };
   }
 
+  // Left / right inside a sideways row (episodes, cast, "Next Up"…): the previous or
+  // next poster in the row, in order, even if it's scrolled out of sight. At the
+  // end of the row, stay put rather than jump to another row.
+  // null when this isn't a left / right move inside such a row.
+  function rowNeighbour(from, dir) {
+    if (dir !== 'left' && dir !== 'right') return null;
+    const row = from.closest(ROWS);
+    if (!row || !from.matches('.card')) return null;
+    const cards = Array.from(row.querySelectorAll('.card')).filter(function (c) {
+      return c.offsetParent !== null && !c.closest(NOT_SELECTABLE);   // skip hidden ones
+    });
+    const i = cards.indexOf(from);
+    if (i < 0) return null;
+    return cards[dir === 'left' ? i - 1 : i + 1] || from;
+  }
+
+
+  // Up / down, the way a console does it: first the nearest row in that direction,
+  // then, in that row, whatever is closest to where we are left to right.
+  function rowBelowOrAbove(list, from, dir) {
+    const fromTopBar = !!current.closest(TOP_BAR);
+
+    // Down from the top bar goes back to where we were before going up, like a
+    // console, even if the page has scrolled it out of sight.
+    if (dir === 'down' && fromTopBar && stillThere(leftForTopBar) && visible(leftForTopBar)
+        && list.indexOf(leftForTopBar) >= 0) {
+      return leftForTopBar;
+    }
+
+    const found = [];
+    list.forEach(function (el) {
+      if (el === current || current.contains(el) || el.contains(current)) return;
+      const r = box(el);
+      let ahead = dir === 'down' ? r.top >= from.bottom - 4 : r.bottom <= from.top + 4;
+      // Going down from the top bar, the page may have scrolled up behind it:
+      // count what is at least partly in sight below the bar, too.
+      if (!ahead && dir === 'down' && fromTopBar && !el.closest(TOP_BAR)) ahead = r.bottom > from.bottom + 8;
+      if (!ahead) return;
+      const gap = dir === 'down' ? r.top - from.bottom : from.top - r.bottom;
+      found.push({ el: el, r: r, gap: gap });
+    });
+    if (!found.length) return null;
+
+    // Going up, the top bar comes last: the page may have scrolled things above
+    // us (like the Play button) out of sight, but they are still closer on the page.
+    let ahead = found;
+    if (dir === 'up' && !fromTopBar) {
+      const onPage = found.filter(function (f) { return !f.el.closest(TOP_BAR); });
+      if (onPage.length) ahead = onPage;
+    }
+
+    // The nearest row: everything within a few pixels of the closest edge.
+    const nearest = Math.min.apply(null, ahead.map(function (f) { return f.gap; }));
+    const row = ahead.filter(function (f) { return f.gap <= nearest + 24; });
+
+    // In that row, the closest left to right (0 when it overlaps us).
+    function across(r) {
+      if (r.right > from.left && r.left < from.right) return Math.abs(centre(r).x - centre(from).x) / 1000;
+      return r.left >= from.right ? r.left - from.right : from.left - r.right;
+    }
+    row.sort(function (p, q) { return across(p.r) - across(q.r); });
+    return row[0].el;
+  }
+
   // Pick the closest selectable thing in a direction ('up', 'down', 'left', 'right').
   function moveOurselves(dir, smooth) {
     const list = selectable();
@@ -231,8 +345,21 @@
       return;
     }
 
+    const neighbour = rowNeighbour(current, dir);
+    if (neighbour) {
+      if (neighbour !== current) select(neighbour, smooth);
+      return;
+    }
+
     const from = box(current);
     const a = centre(from);
+
+    if (dir === 'up' || dir === 'down') {
+      const next = rowBelowOrAbove(list, from, dir);
+      if (next) select(next, smooth);
+      return;
+    }
+
     let best = null;
     let bestScore = Infinity;
 
@@ -313,6 +440,25 @@
     el.click();
   }
 
+  // What to click to open a poster. Jellyfin's newer pages draw the picture as a
+  // plain image with a see-through link laid over it: the link must be clicked,
+  // not the picture. The older pages make the picture itself the link. First match wins.
+  const CARD_LINKS = [
+    'a.cardImageContainer[href]',
+    '.cardOverlayContainer a[href]',
+    '.cardImageContainer.itemAction',
+    '.itemAction',
+    'a[href]',
+    'button'
+  ];
+  function cardLink(card) {
+    for (const selector of CARD_LINKS) {
+      const el = card.querySelector(selector);
+      if (el) return el;
+    }
+    return card;
+  }
+
   function press() {
     const v = video();
     const target = isTvLayout() ? document.activeElement : current;
@@ -332,10 +478,14 @@
       moveOurselves('down', true);   // nothing selected yet: select something first
       return;
     }
-    // A poster opens through its picture link.
-    const action = target.matches('.card')
-      ? (target.querySelector('.cardImageContainer, .itemAction, a, button') || target)
-      : target;
+    // An episode plays straight away (resuming where you left off), through the
+    // tile's own ▶ button. Other posters open their page through the picture link.
+    // On a season's page episodes are list lines instead: same idea, through the
+    // ▶ on the line's picture.
+    const playButton = target.matches('.card[data-type="Episode"], .listItem[data-type="Episode"]')
+      ? target.querySelector('.listItemImageButton, .cardOverlayFab-primary, [data-action="resume"], [data-action="play"]')
+      : null;
+    const action = playButton || (target.matches('.card') ? cardLink(target) : target);
     activate(action);
   }
 
@@ -492,7 +642,11 @@
       }
       if (Math.abs(sx) > STICK_DEADZONE) {
         const row = (current || document.activeElement || document.body).closest('.emby-scroller, .scrollX');
-        if (row) row.scrollBy(sx * SCROLL_SPEED, 0);
+        if (row && typeof row.scrollToPosition === 'function') {
+          row.scrollToPosition(row.getScrollPosition() + sx * SCROLL_SPEED, true);   // Jellyfin's rows
+        } else if (row) {
+          row.scrollBy(sx * SCROLL_SPEED, 0);
+        }
       }
     }
 
