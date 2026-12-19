@@ -423,8 +423,16 @@
   // and a controller is neither. So before acting in the player, tell it the mouse
   // moved (by 10 px or more, or it doesn't count): the controls come back.
   let wiggle = false;
+  let controlsWereHidden = false;   // were the player's controls hidden before this press?
+
+  function playerControlsHidden() {
+    const bar = document.querySelector('.videoOsdBottom');
+    return !bar || bar.classList.contains('hide') || bar.classList.contains('videoOsdBottom-hidden');
+  }
+
   function wakePlayerControls() {
     if (!video()) return;
+    controlsWereHidden = playerControlsHidden();
     wiggle = !wiggle;
     const x = wiggle ? 100 : 140;
     document.dispatchEvent(new PointerEvent('pointermove', {
@@ -465,6 +473,17 @@
 
     // A selection left over from the previous screen doesn't count.
     const hasTarget = stillThere(target);
+
+    // In the player with its controls hidden: A pauses / plays straight away (and
+    // the controls come up, pause selected), instead of only bringing them back.
+    // Jellyfin's player follows the video's own pause / play, so it stays in step.
+    if (v && controlsWereHidden) {
+      controlsWereHidden = false;
+      if (v.paused) v.play(); else v.pause();
+      const pauseButton = firstVisible('.videoOsdBottom .btnPause');
+      if (pauseButton) select(pauseButton, true);
+      return;
+    }
 
     // In the player with nothing selected: A pauses / plays, through Jellyfin's own
     // pause button so its controls stay in step.
