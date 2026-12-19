@@ -81,7 +81,7 @@
       position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%);
       background: rgba(20, 20, 24, 0.92); color: #F4F5F7;
       padding: 12px 22px; border-radius: 999px; font-size: 16px;
-      z-index: 99999; pointer-events: none;
+      z-index: 99999; pointer-events: none; max-width: 80vw; text-align: center;
     }
   `;
   document.head.appendChild(style);
@@ -152,11 +152,23 @@
     '[tabindex]:not([tabindex="-1"])'
   ].join(',');
 
+  // Things that can technically be clicked but aren't controls, so the selection
+  // never lands on them. On a title page: the cover, and text that happens to be
+  // a link (title, genres, directors, studios, tags…). Seasons, episodes, cast and
+  // the Play / ⋮ buttons stay selectable.
+  const NOT_SELECTABLE = [
+    '.detailImageContainer', '.detailLogo', '.itemBackdrop', '.nameContainer',
+    '.itemMiscInfo', '.itemGenres', '.itemDetailsGroup', '.tagline', '.overview',
+    '.itemTags', '.itemExternalLinks',
+    '.itemDetailPage .button-link', '.itemDetailPage .textlink'
+  ].join(',');
+
   function selectable() {
     const result = [];
     scope().querySelectorAll(SELECTABLE).forEach(function (el) {
       const card = el.closest('.card');
       if (card && card !== el) return;      // a button inside a card: the card already counts
+      if (el.closest(NOT_SELECTABLE)) return;
       if (visible(el)) result.push(el);
     });
     return result;
@@ -193,6 +205,18 @@
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }
 
+  // Where an element sits on screen at its real size. The selected poster is drawn
+  // a little bigger (see the look above); measured that way it would overlap its
+  // neighbours, which would then be skipped. The enlargement is around the middle,
+  // so keep the middle and use the unscaled width and height.
+  function box(el) {
+    const r = el.getBoundingClientRect();
+    const w = el.offsetWidth || r.width;
+    const h = el.offsetHeight || r.height;
+    const c = centre(r);
+    return { left: c.x - w / 2, right: c.x + w / 2, top: c.y - h / 2, bottom: c.y + h / 2, width: w, height: h };
+  }
+
   // Pick the closest selectable thing in a direction ('up', 'down', 'left', 'right').
   function moveOurselves(dir, smooth) {
     const list = selectable();
@@ -201,18 +225,20 @@
     // Nothing selected yet (or it vanished): start with the first poster on screen.
     if (!stillThere(current) || !visible(current)) {
       const shown = list.filter(onScreen);
+      const pause = video() && firstVisible('.videoOsdBottom .btnPause');
+      if (pause) { select(pause, smooth); return; }
       select(shown.find(function (el) { return el.matches('.card'); }) || shown[0] || list[0], smooth);
       return;
     }
 
-    const from = current.getBoundingClientRect();
+    const from = box(current);
     const a = centre(from);
     let best = null;
     let bestScore = Infinity;
 
     list.forEach(function (el) {
       if (el === current || current.contains(el) || el.contains(current)) return;
-      const r = el.getBoundingClientRect();
+      const r = box(el);
       const b = centre(r);
       const dx = b.x - a.x;
       const dy = b.y - a.y;
@@ -266,6 +292,27 @@
     return v && visible(v) ? v : null;
   }
 
+  // Jellyfin's player hides its controls 3 s after the last mouse move or key press,
+  // and a controller is neither. So before acting in the player, tell it the mouse
+  // moved (by 10 px or more, or it doesn't count): the controls come back.
+  let wiggle = false;
+  function wakePlayerControls() {
+    if (!video()) return;
+    wiggle = !wiggle;
+    const x = wiggle ? 100 : 140;
+    document.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true, pointerType: 'mouse', screenX: x, screenY: x, clientX: x, clientY: x
+    }));
+  }
+
+  // Click an element. In Firefox, Jellyfin's player throws a click away unless a
+  // key or mouse press landed on that same element first, so press a key that
+  // means nothing on it before clicking.
+  function activate(el) {
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Unidentified', bubbles: true, cancelable: true }));
+    el.click();
+  }
+
   function press() {
     const v = video();
     const target = isTvLayout() ? document.activeElement : current;
@@ -273,9 +320,12 @@
     // A selection left over from the previous screen doesn't count.
     const hasTarget = stillThere(target);
 
-    // In the player with nothing selected: A pauses / plays.
+    // In the player with nothing selected: A pauses / plays, through Jellyfin's own
+    // pause button so its controls stay in step.
     if (v && !hasTarget) {
-      if (v.paused) v.play(); else v.pause();
+      const pause = firstVisible('.videoOsdBottom .btnPause');
+      if (pause) { select(pause, true); activate(pause); }
+      else if (v.paused) v.play(); else v.pause();
       return;
     }
     if (!hasTarget) {
@@ -286,7 +336,7 @@
     const action = target.matches('.card')
       ? (target.querySelector('.cardImageContainer, .itemAction, a, button') || target)
       : target;
-    action.click();
+    activate(action);
   }
 
   function back() {
@@ -318,7 +368,7 @@
     if (!tabs.length) return;
     const now = tabs.findIndex(function (t) { return t.classList.contains('emby-tab-button-active'); });
     const next = Math.min(Math.max(now + step, 0), tabs.length - 1);
-    if (next !== now) tabs[next].click();
+    if (next !== now) activate(tabs[next]);
   }
 
   function moreOptions() {
@@ -327,7 +377,7 @@
     const card = target.closest('.card') || target;
     const menuButton = card.querySelector('[data-action="menu"]');
     if (menuButton) {
-      menuButton.click();
+      activate(menuButton);
     } else {
       // Same as a right-click on the item.
       const r = card.getBoundingClientRect();
@@ -339,7 +389,7 @@
 
   function clickIfShown(selector) {
     const el = firstVisible(selector);
-    if (el) el.click();
+    if (el) activate(el);
     return !!el;
   }
 
@@ -413,6 +463,7 @@
         if (down && !wasPressed[name] && ACTIONS[name]) {
           if (!(leaveBasics && (name === 'A' || name === 'B'))) {
             padOn();
+            wakePlayerControls();
             ACTIONS[name]();
           }
         }
@@ -423,9 +474,11 @@
       const dir = leaveBasics ? null : direction(pad);
       if (dir && dir !== heldDirection) {
         padOn();
+        wakePlayerControls();
         move(dir, true);
         nextRepeat = now + FIRST_REPEAT;
       } else if (dir && now >= nextRepeat) {
+        wakePlayerControls();
         move(dir, false);
         nextRepeat = now + REPEAT_EVERY;
       }
@@ -451,6 +504,16 @@
     console.log('[controller] connected: ' + event.gamepad.id + ' (' + event.gamepad.mapping + ')');
   });
 
+  // Browsers only let "secure" pages (HTTPS or localhost) read controllers.
+  // Say so plainly instead of silently doing nothing.
+  if (!window.isSecureContext || !navigator.getGamepads) {
+    const why = 'Controller support needs Jellyfin opened over HTTPS (or localhost): '
+      + 'this browser hides controllers on a plain http:// address.';
+    console.warn('[controller] ' + why);
+    setTimeout(function () { toast('🎮 ' + why); }, 1500);
+    return;
+  }
+
   requestAnimationFrame(check);
-  console.log('[controller] loaded');
+  console.log('[controller] loaded: press any button on the controller to wake it up');
 })();
