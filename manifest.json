@@ -1,1 +1,20 @@
-[]
+[
+  {
+    "guid": "11ee9c0c-b5d6-4449-9552-f7ebc1511926",
+    "versions": [
+      {
+        "version": "0.1.0.0",
+        "changelog": "First test version.",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/Nagilordy/jellyfin-controller/releases/download/v0.1.0/jellyfin-controller_0.1.0.0.zip",
+        "checksum": "23186e999cff9c8d0e9be48537e01199",
+        "timestamp": "2026-12-20T00:34:12Z"
+      }
+    ],
+    "name": "Controller Support",
+    "description": "Full controller support for the Jellyfin web app: move, open, back, tabs, search, menus and player controls with any standard controller, including the Steam Controller.",
+    "overview": "Full controller support for Jellyfin's web app.",
+    "owner": "Nagilordy",
+    "category": "General"
+  }
+]
