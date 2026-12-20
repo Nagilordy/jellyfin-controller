@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Jellyfin 12 runs on .NET 10. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Jellyfin.Plugin.Controller</RootNamespace>
+    <AssemblyName>Jellyfin.Plugin.Controller</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>0.1.0</Version>
+    <AssemblyVersion>$(Version).0</AssemblyVersion>
+    <FileVersion>$(Version).0</FileVersion>
+    <Authors>Nagi</Authors>
+    <Description>Full controller support for the Jellyfin web app.</Description>
+    <NoWarn>CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Jellyfin.Controller" Version="12.0.0" />
+    <PackageReference Include="Jellyfin.Model" Version="12.0.0" />
+  </ItemGroup>
+
+  <!-- The script lives at the top of the repo; it is built into the plugin from there. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\controller.js" LogicalName="controller.js" />
+  </ItemGroup>
+
+</Project>
